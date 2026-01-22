@@ -1,0 +1,273 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum OrgStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum PlanTier {
+  FREE
+  PRO
+  ENTERPRISE
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  DEACTIVATED
+}
+
+enum MembershipStatus {
+  ACTIVE
+  PENDING
+}
+
+enum WebhookDeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
+
+model Organization {
+  id                    String        @id @default(uuid())
+  name                  String
+  slug                  String        @unique
+  status                OrgStatus     @default(ACTIVE)
+  planTier              PlanTier      @default(FREE)
+  seatLimit             Int           @default(3)
+  stripeCustomerId      String?       @unique
+  stripeSubscriptionId  String?       @unique
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  users                 Membership[]
+  roles                 Role[]
+  invites               Invite[]
+  auditLogs             AuditLog[]
+  webhookEndpoints      WebhookEndpoint[]
+  subscriptions         Subscription[]
+  projects              Project[]
+  tasks                 Task[]
+  contacts              Contact[]
+}
+
+model User {
+  id            String        @id @default(uuid())
+  email         String        @unique
+  passwordHash  String
+  name          String?
+  status        UserStatus    @default(ACTIVE)
+  lastLoginAt   DateTime?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  memberships   Membership[]
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]    @relation("AuditActor")
+}
+
+model Membership {
+  id              String           @id @default(uuid())
+  organizationId  String
+  userId          String
+  roleId          String
+  status          MembershipStatus @default(ACTIVE)
+  invitedByUserId String?
+  createdAt       DateTime         @default(now())
+
+  organization    Organization     @relation(fields: [organizationId], references: [id])
+  user            User             @relation(fields: [userId], references: [id])
+  role            Role             @relation(fields: [roleId], references: [id])
+
+  @@unique([organizationId, userId])
+  @@index([organizationId])
+}
+
+model Role {
+  id              String       @id @default(uuid())
+  organizationId  String
+  name            String
+  description     String?
+  isSystem        Boolean      @default(false)
+  createdAt       DateTime     @default(now())
+
+  organization    Organization @relation(fields: [organizationId], references: [id])
+  memberships     Membership[]
+  permissions     RolePermission[]
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  key         String           @unique
+  description String?
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  id            String      @id @default(uuid())
+  roleId        String
+  permissionId  String
+
+  role          Role        @relation(fields: [roleId], references: [id])
+  permission    Permission  @relation(fields: [permissionId], references: [id])
+
+  @@unique([roleId, permissionId])
+}
+
+model Invite {
+  id              String        @id @default(uuid())
+  organizationId  String
+  email           String
+  tokenHash       String
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+  invitedByUserId String?
+  createdAt       DateTime      @default(now())
+
+  organization    Organization  @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId])
+  @@index([email])
+}
+
+model RefreshToken {
+  id              String    @id @default(uuid())
+  userId          String
+  organizationId  String?
+  tokenHash       String
+  familyId        String
+  issuedAt        DateTime  @default(now())
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  revokedByIp     String?
+  createdByIp     String?
+  replacedById    String?
+
+  user            User      @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+model AuditLog {
+  id              String        @id @default(uuid())
+  organizationId  String
+  actorUserId     String?
+  action          String
+  resourceType    String
+  resourceId      String?
+  metadata        Json?
+  ipAddress       String?
+  userAgent       String?
+  createdAt       DateTime      @default(now())
+
+  organization    Organization  @relation(fields: [organizationId], references: [id])
+  actor           User?         @relation("AuditActor", fields: [actorUserId], references: [id])
+
+  @@index([organizationId])
+  @@index([actorUserId])
+}
+
+model WebhookEndpoint {
+  id              String        @id @default(uuid())
+  organizationId  String
+  url             String
+  secretEnc       String
+  events          String[]
+  enabled         Boolean       @default(true)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  organization    Organization  @relation(fields: [organizationId], references: [id])
+  deliveries      WebhookDelivery[]
+
+  @@index([organizationId])
+}
+
+model WebhookDelivery {
+  id              String                @id @default(uuid())
+  endpointId      String
+  eventType       String
+  payload         Json
+  status          WebhookDeliveryStatus @default(PENDING)
+  attempts        Int                   @default(0)
+  lastError       String?
+  nextAttemptAt   DateTime?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  endpoint        WebhookEndpoint       @relation(fields: [endpointId], references: [id])
+
+  @@index([endpointId])
+}
+
+model Subscription {
+  id              String    @id @default(uuid())
+  organizationId  String
+  planTier        PlanTier
+  status          String
+  quantity        Int
+  currentPeriodEnd DateTime?
+  cancelAt        DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId])
+}
+
+model Project {
+  id              String        @id @default(uuid())
+  organizationId  String
+  name            String
+  description     String?
+  createdByUserId String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  organization    Organization  @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId])
+}
+
+model Task {
+  id              String        @id @default(uuid())
+  organizationId  String
+  title           String
+  status          String        @default("open")
+  projectId       String?
+  assigneeUserId  String?
+  createdByUserId String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  organization    Organization  @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId])
+}
+
+model Contact {
+  id              String        @id @default(uuid())
+  organizationId  String
+  name            String
+  email           String?
+  phone           String?
+  createdByUserId String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  organization    Organization  @relation(fields: [organizationId], references: [id])
+
+  @@index([organizationId])
+}
